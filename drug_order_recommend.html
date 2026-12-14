@@ -496,7 +496,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
     });
   }
 
-  var PRIORITY = { '도착 전 소진': 0, '주문 필요': 1, '재고 확인 필요': 2, '충분': 3, '소모 없음': 4 };
+  var PRIORITY = { '도착 전 소진': 0, '주문 필요': 1, '재고 확인 필요': 2, '사용 기록 짧음': 3, '충분': 4, '소모 없음': 5 };
   var EXP_PRIORITY = { '유효기간 지남': 0, '반품 기한 지남': 1, '반품 마감 임박': 2, '다 못 쓸 수 있음': 3 };
 
   // o = { asof:'YYYY-MM-DD', snap:'YYYY-MM-DD', target, lead, win, cons:{입/출고 구분:1}, returnMonths, packs:{청구코드: 포장 단위} }
@@ -527,7 +527,8 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
 
     var nm = matchNims(list, nimsRows);
     var rows = [], lotRows = [], unknownExp = 0, outsideDrugs = 0, noHistory = 0, usedDrugs = 0, dupCodes = [];
-    var seenKey = dict();
+    var seenKey = dict(), listKey = dict();
+    list.forEach(function (s) { listKey[s.key] = true; });
 
     list.forEach(function (s) {
       if (s.use !== 'Y') return;
@@ -590,12 +591,12 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
           if (m.outq > 0 && (firstUse === null || m.d < firstUse)) firstUse = m.d;
         }
       });
-      var days = cdays, out0 = 0, firstHad = null;
+      var days = cdays, out0 = 0, firstHad = null, avail = null;
       if (firstUse !== null && stock !== null) {
         var end = stock;  // 그날 끝 재고(기준일부터 거슬러 올라감)
         var d;
         for (d = asof; d > winEnd; d -= DAY) end += (outDay[d] || 0) - (inDay[d] || 0);
-        var avail = 0;
+        avail = 0;
         for (d = winEnd; d >= winStart; d -= DAY) {
           var start = end - (inDay[d] || 0) + (outDay[d] || 0);
           var had = start > EPS || (inDay[d] || 0) > EPS || (useDay[d] || 0) > EPS;
@@ -603,10 +604,14 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
           end = start;
         }
         days = Math.min(cdays, Math.max(avail, Math.min(MIN_DAYS, cdays)));
-        if (days < cdays) {
+        if (avail < days) {
+          notes.push('재고 있던 날이 ' + avail + '일뿐이라 ' + days + '일로 나눔 — 막 시작한 약이면 하루 소모가 실제보다 낮게 잡혔을 수 있음');
+        } else if (days < cdays) {
           notes.push('재고 없던 ' + out0 + '일 빼고 ' + days + '일 기준');
         }
       }
+      // 재고 있던 날이 바닥 일수보다 적은 약(막 시작한 약): 「충분」으로 숨기지 않고 따로 보인다
+      var shortHist = avail !== null && avail < days;
       var daily = days > 0 ? Math.max(0, usedQty / days) : 0;
       if (firstUse !== null && firstHad !== null && firstUse - firstHad >= MIN_DAYS * DAY) {
         notes.push(fmt(firstUse) + '부터 사용 — 그 전 ' + Math.round((firstUse - firstHad) / DAY) + '일은 재고만 있고 사용 없음(막 시작한 약이면 하루 소모가 낮게 잡혔을 수 있음)');
@@ -641,7 +646,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
         need = Math.max(0, Math.ceil(daily * (o.target + o.lead) - eff - 1e-9));
         if (cover < o.lead) status = '도착 전 소진';
         else if (need > 0) status = '주문 필요';
-        else status = '충분';
+        else status = shortHist ? '사용 기록 짧음' : '충분';
         if (need > 0) order = pack ? { packs: Math.ceil(need / pack), units: Math.ceil(need / pack) * pack } : { packs: null, units: need };
       }
 
@@ -671,6 +676,20 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
       });
     });
 
+    // 이력에는 소모가 있는데 원내약 목록에서 사용 여부 Y가 아니거나 목록에 없어 계산에서 빠진 약(새로 들인 약을 목록에 안 올린 경우 등)
+    var unlisted = [];
+    Object.keys(byKey).forEach(function (k) {
+      if (seenKey[k]) return;
+      var used = 0, name = '', code = '';
+      byKey[k].forEach(function (m) {
+        if (!code) code = m.code;
+        if (!name && m.name) name = m.name;
+        if (cons[m.type] && m.d !== null && m.d >= winStart && m.d <= winEnd) used += m.outq;
+      });
+      if (used > 0) unlisted.push({ code: code, name: shortName(name || code), used: used, inList: !!listKey[k] });
+    });
+    unlisted.sort(function (a, b) { return a.name.localeCompare(b.name, 'ko'); });
+
     rows.sort(function (a, b) {
       return PRIORITY[a.status] - PRIORITY[b.status] || (b.qty || 0) - (a.qty || 0) || a.name.localeCompare(b.name, 'ko');
     });
@@ -681,7 +700,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
     return {
       rows: rows, lots: lotRows, cdays: cdays, winStart: winStart, winEnd: winEnd, histLast: histLast,
       unmatched: nm.unmatched, unknownExp: unknownExp, outsideDrugs: outsideDrugs,
-      noHistory: noHistory, usedDrugs: usedDrugs, dupCodes: dupCodes, noCons: !Object.keys(cons).length,
+      noHistory: noHistory, usedDrugs: usedDrugs, dupCodes: dupCodes, unlisted: unlisted, noCons: !Object.keys(cons).length,
       psy: psyCheck(list, nimsRows, nm)
     };
   }
@@ -744,7 +763,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
   'use strict';
   var C = window.OrderCalc;
   var data = { history: null, list: null, nims: null };
-  var shown = { '도착 전 소진': true, '주문 필요': true, '재고 확인 필요': true, '충분': false, '소모 없음': false };
+  var shown = { '도착 전 소진': true, '주문 필요': true, '재고 확인 필요': true, '사용 기록 짧음': true, '충분': false, '소모 없음': false };
   var expShown = { '유효기간 지남': true, '반품 기한 지남': true, '반품 마감 임박': true, '다 못 쓸 수 있음': true };
   var psyShown = { '차이': true, '수량 읽지 못함': true, '목록에서 못 찾음': true, '마약류 파일에 없음': true, '목록 재고 없음': true, '일치': false };
   var result = null;
@@ -925,8 +944,8 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
     d.textContent = text; e.appendChild(d); tb.appendChild(e);
   }
 
-  var PILL = { '도착 전 소진': 'p0', '주문 필요': 'p1', '재고 확인 필요': 'p2', '충분': 'p3', '소모 없음': 'p4' };
-  var ORDER = ['도착 전 소진', '주문 필요', '재고 확인 필요', '충분', '소모 없음'];
+  var PILL = { '도착 전 소진': 'p0', '주문 필요': 'p1', '재고 확인 필요': 'p2', '사용 기록 짧음': 'p2', '충분': 'p3', '소모 없음': 'p4' };
+  var ORDER = ['도착 전 소진', '주문 필요', '재고 확인 필요', '사용 기록 짧음', '충분', '소모 없음'];
   var EXP_PILL = { '유효기간 지남': 'p0', '반품 기한 지남': 'p0', '반품 마감 임박': 'p1', '다 못 쓸 수 있음': 'p2' };
   var EXP_ORDER = ['유효기간 지남', '반품 기한 지남', '반품 마감 임박', '다 못 쓸 수 있음'];
   var PSY_PILL = { '차이': 'p0', '수량 읽지 못함': 'p0', '목록에서 못 찾음': 'p1', '마약류 파일에 없음': 'p1', '목록 재고 없음': 'p2', '일치': 'p3' };
@@ -953,6 +972,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
     if (data.nims && data.nims.badQty) { warns.push('마약류 재고조회에서 수량을 못 읽은 줄 ' + data.nims.badQty + '개 — 그 약은 목록 재고로 계산했습니다(5번 표 「수량 읽지 못함」).'); }
     if (result.usedDrugs === 0) { warns.push('원내약 목록에 사용 여부가 Y인 약이 없습니다. 「사용 여부」 열을 확인하세요.'); }
     else if (result.noHistory * 2 > result.usedDrugs) { warns.push('사용 중인 약 ' + result.usedDrugs + '개 중 ' + result.noHistory + '개는 이력 파일에 한 줄도 없습니다. 두 파일의 청구코드가 같은지, 이력 기간이 충분한지 확인하세요.'); }
+    if (result.unlisted.length) { warns.push('이력에는 ' + C.fmt(result.winStart) + '부터 소모가 있는데 원내약 목록에서 사용 중(사용 여부 Y)이 아니어서 주문 계산에서 빠진 약 ' + result.unlisted.length + '개: ' + result.unlisted.map(function (u) { return u.name + '(' + u.code + ', ' + (u.inList ? '사용 여부 Y 아님' : '목록에 없음') + ')'; }).join(', ') + ' — 새로 들인 약이면 트루닥 원내약 목록에 사용 여부 Y로 올리고 목록 파일을 다시 받으세요.'); }
     if (result.dupCodes.length) { warns.push('원내약 목록에 같은 청구코드가 두 줄 이상: ' + result.dupCodes.join(', ') + ' — 첫 줄만 계산했습니다.'); }
     if (data.history.badDate) { warns.push('이력 파일에서 입/출고일을 읽지 못한 줄 ' + data.history.badDate + '개는 계산에서 빠졌습니다.'); }
     if (data.history.badQty) { warns.push('이력 파일에서 입고량·출고량이 숫자가 아닌 줄 ' + data.history.badQty + '개는 0으로 셌습니다.'); }
@@ -998,6 +1018,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
     $('preview').textContent = text || '주문할 약품이 없습니다.';
     $('rule').textContent = '주문 권장 = 하루 소모 × (목표 ' + o.target + '일 + 도착 ' + o.lead + '일) − 기준일 재고, 올림. 기준일 재고에서 유효기간 전에 다 쓰지 못할 양은 뺍니다. ' +
       '하루 소모 = 직전 ' + o.win + '일 출고 ÷ 재고가 있던 날 수(품절·처음 들여오기 전 날은 뺌, 최소 7일). ' +
+      '재고가 있던 날이 7일이 안 되는 막 시작한 약은 주문이 없어도 「사용 기록 짧음」으로 보입니다(하루 소모가 낮게 잡혔을 수 있음). ' +
       '소진까지 일수가 도착 일수보다 짧으면 도착 전 소진. 포장 단위를 적으면 통 단위로 올립니다(이 브라우저에 기억). ' +
       '향정은 NIMS 재고(기준일에 유효기간이 지나지 않은 것)를 쓰되, 원내약 목록과 다르면 작은 쪽으로 계산합니다.';
   }
