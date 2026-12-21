@@ -77,3 +77,7 @@
 ## 시험
 
 계산 부분은 `node test/calc_test.js`로 확인합니다(Node 18 이상). 시험 자료는 모두 지어낸 약입니다.
+
+## 라이선스
+
+[PolyForm Noncommercial License 1.0.0](LICENSE)입니다. 개인적·비상업적 사용은 가능하며, 상업적 이용은 허용되지 않습니다. 파일에 포함된 SheetJS는 이 라이선스가 아니라 자체 라이선스(Apache License 2.0)를 따릅니다.
