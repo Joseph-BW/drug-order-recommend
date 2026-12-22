@@ -576,12 +576,9 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
         if (expiredLots) notes.push('유효기간 지난 ' + expiredLots + '묶음 제외(' + expiredQty + ')');
         var base = usable;
         src = 'NIMS';
-        // 목록과 NIMS 수량이 다르면 작은 쪽으로(덜 주문하지 않게). 어느 쪽이 맞는지는 5번 대조표·실물로 확인.
+        // 목록과 달라도 NIMS를 쓴다(구입·사용 보고를 마친 NIMS가 실제 남은 양). 차이는 메모와 5번 대조표로 알린다.
         if (s.stock !== null && Math.abs(s.stock - total) > EPS) {
-          // 목록에 지난 묶음이 남아 있을 때만 뺀다(목록이 지난 묶음보다 적으면 이미 폐기 출고로 뺀 것 — 두 번 빼지 않음)
-          var listUsable = s.stock >= expiredQty ? s.stock - expiredQty : s.stock;
-          if (listUsable < usable - EPS) { base = listUsable; src = '목록(NIMS와 다름)'; }
-          notes.push('목록 ' + s.stock + ' · NIMS ' + total + ' — 작은 쪽으로 계산');
+          notes.push('목록 ' + s.stock + ' · NIMS ' + total + ' — NIMS로 계산');
         }
         stock = base - inAfter + outAfter;
       } else {
@@ -1033,7 +1030,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
       '하루 소모 = 직전 ' + o.win + '일 출고 ÷ 재고가 있던 날 수(품절·처음 들여오기 전 날은 뺌, 최소 7일). ' +
       '재고가 있던 날이 7일이 안 되는 막 시작한 약은 주문이 없어도 「사용 기록 짧음」으로 보입니다(하루 소모가 낮게 잡혔을 수 있음). ' +
       '소진까지 일수가 도착 일수보다 짧으면 도착 전 소진. 포장 단위를 적으면 통 단위로 올립니다(이 브라우저에 기억). ' +
-      '향정은 NIMS 재고(기준일에 유효기간이 지나지 않은 것)를 쓰되, 원내약 목록과 다르면 작은 쪽으로 계산합니다.';
+      '향정은 NIMS 재고(기준일에 유효기간이 지나지 않은 것)를 우선합니다. NIMS 파일에 없는 향정만 원내약 목록 재고를 씁니다.';
   }
 
   function renderExpiry(o) {

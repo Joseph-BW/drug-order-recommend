@@ -236,17 +236,16 @@ test('A1 NIMS 잇기: 단위 표기만 다른 같은 약은 붙는다', () => {
   assert.equal(r.psy.find(x => x.code === 'P9').nimsNames, '바람정 10mg (졸피뎀)');
 });
 
-test('A2 목록과 NIMS가 다르면 작은 쪽으로 계산하고 메모를 남긴다', () => {
+test('A2 목록과 NIMS가 다르면 NIMS로 계산하고 메모를 남긴다', () => {
   const h = []; daily(h, 'P4', '향정', '달빛정', '2026-11-11', '2026-12-10', 2, '달빛제약');
-  const r = C.compute(build(h, [['P4', '향정', '달빛정', 'Y', '달빛제약', 40]], [['달빛정', 'Q', '2028-01-31', 100]]), O);
-  const p = row(r, 'P4');
-  assert.equal(p.stock, 40);
-  assert.equal(p.qty, 26);
-  assert.match(p.note, /목록 40 · NIMS 100/);
-  // NIMS 쪽이 작으면 NIMS
-  const r2 = C.compute(build(h, [['P4', '향정', '달빛정', 'Y', '달빛제약', 100]], [['달빛정', 'Q', '2028-01-31', 40]]), O);
-  assert.equal(row(r2, 'P4').stock, 40);
-  assert.equal(row(r2, 'P4').src, 'NIMS');
+  for (const [listQty, nimsQty] of [[40, 100], [100, 40], [-150, 60]]) {
+    const r = C.compute(build(h, [['P4', '향정', '달빛정', 'Y', '달빛제약', listQty]], [['달빛정', 'Q', '2028-01-31', nimsQty]]), O);
+    const p = row(r, 'P4');
+    assert.equal(p.stock, nimsQty);
+    assert.equal(p.src, 'NIMS');
+    assert.equal(p.qty, Math.max(0, 66 - nimsQty));
+    assert.ok(p.note.includes('목록 ' + listQty + ' · NIMS ' + nimsQty + ' — NIMS로 계산'));
+  }
 });
 
 test('A2 마약류 파일에 없는 향정은 메모를 남긴다', () => {
