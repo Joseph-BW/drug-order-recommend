@@ -54,6 +54,7 @@ button,input,select{font:inherit;color:inherit}
     .slot.ok{border-color:var(--ok)}
     .slot.ok span{color:var(--ok)}
     .slot.bad span{color:var(--crit)}
+    .note{margin:12px 0 0;background:var(--warn-bg);color:var(--warn);border-radius:6px;padding:8px 10px;font-size:13px}
     #fileIn{position:absolute;width:1px;height:1px;opacity:0}
     </style>
     <label class="drop" id="drop" for="fileIn">엑셀 파일 3개를 한꺼번에 여기로 끌어 놓거나 눌러서 고르세요. 순서는 상관없습니다. 다시 올리면 앞서 올린 파일은 지워집니다.</label>
@@ -63,6 +64,7 @@ button,input,select{font:inherit;color:inherit}
       <div class="slot" id="s-list"><b>원내약 목록</b><span>아직 없음</span></div>
       <div class="slot" id="s-nims"><b>마약류 재고조회</b><span>아직 없음 (없어도 계산되지만 향정은 목록 재고를 씁니다)</span></div>
     </div>
+    <p class="note"><b>마약류 재고조회는 구입 보고와 사용 보고를 모두 마친 뒤에 받아서 올리세요.</b> 보고까지 끝나야 실제로 남은 향정 수량이 됩니다. 보고가 밀린 상태로 받으면 향정 재고와 주문 수량이 실제와 다르게 나옵니다.</p>
     <p class="msg" id="loadMsg" role="status"></p>
   </section>
 
@@ -86,7 +88,7 @@ button,input,select{font:inherit;color:inherit}
       <div class="f"><label for="ret">반품 기한(유효기간 전)</label><select id="ret"></select><span class="hint">유효기간이 이보다 적게 남으면 반품할 수 없다고 봅니다. 거래처마다 다르면 가장 짧은 쪽으로.</span></div>
     </div>
     <div class="f" style="margin-top:12px"><label>소모량으로 셀 입/출고 구분</label><div class="types" id="types"></div>
-      <span class="hint">정정·수정·반품·폐기·파손·분실·이동·취소로 기록된 출고는 처방 소모가 아니라서 기본으로 뺍니다. 나머지 출고는 모두 소모로 셉니다.</span></div>
+      <span class="hint">기본은 처방 조제로 빠진 「자동출고」만 셉니다. 「출고」는 수량 정정·반품처럼 손으로 적은 것이라 뺍니다. 자동출고가 없는 파일은 정정·반품·폐기 등을 뺀 나머지 출고를 셉니다.</span></div>
   </section>
 
   <section class="panel" id="resPanel" hidden>
@@ -200,6 +202,8 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
   // 반품 마감이 이 날수 안에 들어오면 「반품 마감 임박」
   var RETURN_SOON_DAYS = 30;
   var EPS = 1e-6;
+  // 트루닥이 처방 조제로 빼는 출고
+  var AUTO_USE = '자동출고';
   // 처방 소모가 아닌 출고(기본 선택에서 뺌)
   var NOT_USE = /정정|수정|반품|폐기|파손|분실|이동|취소/;
   var RETURN_OUT = /반품/;
@@ -331,6 +335,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
         name: cell(get(r, '약품 명칭')),
         maker: cell(get(r, '제약사')),
         type: cell(get(r, '입/출고')),
+        note: cell(get(r, '비고')),
         d: d,
         exp: toDate(get(r, '유효기간'), true),
         inq: inq,
@@ -418,6 +423,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
   // 마약류 재고조회의 제품명 ↔ 원내약 목록의 향정 약품.
   // ① 끝 괄호는 숫자가 없을 때만 뗀다(「(2mg)」는 함량이라 남김) ② 목록 이름이 그 앞부분으로 시작하고, 바로 뒤가 숫자·소수점이 아님
   // ③ 양쪽 함량 표지가 같음 ④ 이 셋을 만족하는 목록 약이 딱 하나일 때만 잇는다(짐작하지 않음 — 못 이으면 「목록에서 못 찾음」).
+  // 하나도 없으면 끝의 함량 괄호(「자나팜정0.25밀리그램(알프라졸람) (0.25㎎)」)를 떼고 같은 조건으로 한 번 더 본다.
   function matchNims(list, nims) {
     var byCode = dict(), unmatched = [], names = dict();
     if (!nims) return { byCode: byCode, unmatched: unmatched, names: names };
@@ -426,13 +432,19 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
     nims.forEach(function (l) { (groups[l.name] = groups[l.name] || []).push(l); });
     Object.keys(groups).forEach(function (full) {
       var base = /\([^()]*\d[^()]*\)\s*$/.test(full) ? full : full.replace(/\s*\([^()]*\)\s*$/, '');
-      var nb = normName(base), st = strengths(full);
-      var hit = psy.filter(function (s) {
-        var nl = normName(shortName(s.name));
-        if (!nb || nl.indexOf(nb) !== 0) return false;
-        if (/[\d.]$/.test(nb) && /^[\d.]/.test(nl.slice(nb.length))) return false;
-        return strengths(s.name) === st;
-      });
+      var st = strengths(full);
+      var find = function (b) {
+        var nb = normName(b);
+        return psy.filter(function (s) {
+          var nl = normName(shortName(s.name));
+          if (!nb || nl.indexOf(nb) !== 0) return false;
+          if (/[\d.]$/.test(nb) && /^[\d.]/.test(nl.slice(nb.length))) return false;
+          return strengths(s.name) === st;
+        });
+      };
+      var hit = find(base);
+      var tail = /^(.*\S)\s*\(([^()]*)\)\s*$/.exec(full);
+      if (!hit.length && tail && /^\d+(\.\d+)?(마이크로그램|밀리그램|밀리리터|그램|%)$/.test(normName(tail[2]))) hit = find(tail[1]);
       var lots = groups[full];
       if (hit.length === 1) {
         var k = hit[0].key;
@@ -452,8 +464,9 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
     return seen;
   }
 
-  // 기본으로 소모로 셀 출고 구분: 정정·수정·반품·폐기 같은 것만 빼고 모두
-  function defaultUse(type) { return !NOT_USE.test(type); }
+  // 기본으로 소모로 셀 출고 구분. 트루닥은 정정·반품도 구분을 「출고」로 적고 까닭은 비고에만 남기므로,
+  // 자동출고가 있는 파일은 자동출고만 센다. 없는 파일은 정정·수정·반품·폐기 같은 것만 빼고 모두.
+  function defaultUse(type, seen) { return seen && seen[AUTO_USE] ? type === AUTO_USE : !NOT_USE.test(type); }
 
   // 일반약 묶음 추정: 지금 남은 수량은 가장 최근 입고분이라고 본다(먼저 들어온 것부터 쓰므로).
   // 반품 출고 줄은 같은 유효기간의 입고에서 먼저 뺀다(이미 돌려보낸 묶음이 남지 않게).
@@ -464,7 +477,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
       .map(function (m) { return { d: m.d, exp: m.exp, left: m.inq }; })
       .sort(function (a, b) { return b.d - a.d; });
     movs.forEach(function (m) {
-      if (!(m.outq > 0) || m.d === null || m.d > upTo || !RETURN_OUT.test(m.type) || m.exp === null) return;
+      if (!(m.outq > 0) || m.d === null || m.d > upTo || !RETURN_OUT.test(m.type + ' ' + m.note) || m.exp === null) return;
       var need = m.outq;
       ins.forEach(function (r) {
         if (need > 0 && r.exp === m.exp && r.d <= m.d) { var t = Math.min(need, r.left); r.left -= t; need -= t; }
@@ -866,7 +879,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
       Object.keys(mt).forEach(function (t) {
         var l = document.createElement('label');
         var cb = document.createElement('input');
-        cb.type = 'checkbox'; cb.value = t; cb.checked = C.defaultUse(t);
+        cb.type = 'checkbox'; cb.value = t; cb.checked = C.defaultUse(t, mt);
         cb.addEventListener('change', run);
         l.appendChild(cb); l.appendChild(document.createTextNode(t + ' (' + mt[t] + '건)'));
         box.appendChild(l);
